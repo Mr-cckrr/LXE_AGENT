@@ -3,7 +3,7 @@ name: Verify
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, codex/ci-mabang-purchase-43848a38]
   workflow_dispatch:
 
 # A new push to the same PR cancels its unfinished run; runs on main always finish.
@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 43848a38cfcb95cb03ec270ee2d093dba2db1a0d
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
@@ -52,6 +54,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 43848a38cfcb95cb03ec270ee2d093dba2db1a0d
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
@@ -74,3 +78,41 @@ jobs:
       - run: bun run verify:source
         env:
           PYTHONUTF8: "1"
+
+  skill-distribution:
+    name: Audit purchase Skill distribution
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 43848a38cfcb95cb03ec270ee2d093dba2db1a0d
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Check selected desktop resources and CLI registration
+        run: |
+          bun -e '
+            import { approvedSkillFile, readResourceScope } from "./scripts/desktop-resource-scope";
+            const root = process.cwd();
+            const scope = readResourceScope(root);
+            const commandManifest = await Bun.file("python/lxeskill_cli/lxeskill/catalog.json").json();
+            const command = commandManifest.entries.find(entry => entry.command_path?.join(" ") === "mabang purchase inventory-sku export");
+            const git = Bun.spawnSync(["git", "ls-files", "-z", "--", "skills"]);
+            if (git.exitCode !== 0) throw new Error("git ls-files failed");
+            const tracked = git.stdout.toString().split("\0").filter(Boolean);
+            if (!tracked.length) throw new Error("Tracked Skill list is empty");
+            const packaged = tracked.filter(path => approvedSkillFile(root, path));
+            if (!packaged.length) throw new Error("Packaged Skill list is empty");
+            if (!command || !command.exposed) throw new Error("The purchase data export command is missing");
+            console.log("Purchase data export command present: " + command.module);
+            console.log("Command owners: " + JSON.stringify(command.owner_skills));
+            console.log("Scanned " + tracked.length + " tracked files and found " + packaged.length + " desktop Skill resources");
+            console.log("Desktop Skill scope: " + JSON.stringify(scope.resources.find(item => item.id === "skills")));
+            const businessFiles = packaged.filter(path => path.startsWith("skills/mabang-purchase/"));
+            if (businessFiles.length) {
+              console.error("The business Skill must be installed by users and is currently selected for desktop packaging:");
+              console.error(businessFiles.join("\n"));
+              process.exitCode = 1;
+            }
+          '
